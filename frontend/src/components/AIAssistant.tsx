@@ -1,12 +1,13 @@
 import { useState, useRef, useEffect, useCallback } from "react";
 import { getSavedLanguage } from "@/services/translate";
 import {
-  startGroqRecording,
-  transcribeWithGroq,
+  startVoiceSession,
+  formatVoiceError,
+  isVoiceSupported,
   speakText,
   stopSpeaking,
   preloadVoices,
-  type RecordingHandle,
+  type VoiceSessionHandle,
 } from "@/services/groqVoice";
 import {
   X,
@@ -122,17 +123,16 @@ export default function AIAssistant() {
   const [isTranscribing, setIsTranscribing] = useState(false);
   const [wakeListening, setWakeListening] = useState(false);
   const [ttsEnabled, setTtsEnabled] = useState(true);
-  // Voice is always supported — we use MediaRecorder + Groq Whisper
-  const voiceSupported =
-    typeof navigator !== "undefined" && !!navigator.mediaDevices;
+  const voiceSupported = isVoiceSupported();
 
   const scrollRef = useRef<HTMLDivElement>(null);
-  const recordingRef = useRef<RecordingHandle | null>(null);
+  const recordingRef = useRef<VoiceSessionHandle | null>(null);
   const wakeRecognitionRef = useRef<any>(null);
 
   // Refs so closures always see latest value
   const isListeningRef = useRef(false);
   const wakeActiveRef = useRef(false);
+  const wakePausedRef = useRef(false);
   const isLoadingRef = useRef(false);
   const ttsEnabledRef = useRef(true);
   // Keeps a mirror of the messages state so stale closures can read current history
@@ -216,7 +216,7 @@ export default function AIAssistant() {
 
       recognition.onend = () => {
         setWakeListening(false);
-        if (wakeActiveRef.current) {
+        if (wakeActiveRef.current && !wakePausedRef.current) {
           // Small back-off to avoid tight restart loops on error
           setTimeout(() => {
             try {
@@ -315,10 +315,42 @@ export default function AIAssistant() {
       }
     };
 
+    const handlePauseWake = () => {
+      wakePausedRef.current = true;
+      try {
+        if (wakeRecognitionRef.current?.abort) wakeRecognitionRef.current.abort();
+        else wakeRecognitionRef.current?.stop();
+      } catch {
+        /* ignore */
+      }
+      setWakeListening(false);
+    };
+
+    const handleResumeWake = () => {
+      wakePausedRef.current = false;
+      if (wakeActiveRef.current) {
+        setTimeout(() => {
+          if (wakeActiveRef.current && !wakePausedRef.current) {
+            try {
+              startWakeListener();
+            } catch {
+              /* ignore */
+            }
+          }
+        }, 250);
+      }
+    };
+
+    window.addEventListener("atlas-voice-pause", handlePauseWake);
+    window.addEventListener("atlas-voice-resume", handleResumeWake);
+
     startWakeListener();
 
     return () => {
+      window.removeEventListener("atlas-voice-pause", handlePauseWake);
+      window.removeEventListener("atlas-voice-resume", handleResumeWake);
       wakeActiveRef.current = false;
+      wakePausedRef.current = false;
       try {
         wakeRecognitionRef.current?.stop();
       } catch {
@@ -884,7 +916,6 @@ export default function AIAssistant() {
   );
 
   // ── Stop voice recording ─────────────────────────────────────────────────
-  // ── Stop Groq recording ──────────────────────────────────────────────────
   const stopVoice = useCallback(async () => {
     if (!isListeningRef.current) return;
     isListeningRef.current = false;
@@ -902,8 +933,7 @@ export default function AIAssistant() {
     setInput("🎙️ Transcribing…");
 
     try {
-      const audioBlob = await handle.stop();
-      const transcript = await transcribeWithGroq(audioBlob, userLang);
+      const transcript = await handle.stop();
       if (transcript) {
         setInput(transcript);
         sendMessage(transcript);
@@ -914,39 +944,20 @@ export default function AIAssistant() {
           description: "Please try again.",
         });
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setInput("");
-      const msg = err?.message ?? "";
-      if (msg === "EMPTY_AUDIO") {
-        toast({
-          title: "No speech detected",
-          description: "Please try again.",
-        });
-      } else if (msg === "RATE_LIMIT") {
-        toast({
-          title: "Rate limited",
-          description: "Please wait a moment.",
-          variant: "destructive",
-        });
-      } else if (msg === "INVALID_API_KEY") {
-        toast({
-          title: "API key error",
-          description: "Groq API key is invalid.",
-          variant: "destructive",
-        });
-      } else {
-        toast({
-          title: "Transcription failed",
-          description: "Could not understand audio. Please type instead.",
-          variant: "destructive",
-        });
-      }
+      const notice = formatVoiceError(err);
+      toast({
+        title: notice.title,
+        description: notice.description,
+        variant: notice.destructive ? "destructive" : "default",
+      });
     } finally {
       setIsTranscribing(false);
     }
-  }, [sendMessage, toast, userLang]);
+  }, [sendMessage, toast]);
 
-  // ── Start Groq Whisper voice input ───────────────────────────────────────
+  // ── Start voice input (Groq Whisper with Web Speech fallback) ────────────
   const startVoice = useCallback(async () => {
     if (!voiceSupported) {
       toast({
@@ -967,37 +978,38 @@ export default function AIAssistant() {
     stopSpeaking();
 
     try {
-      const handle = await startGroqRecording();
-      recordingRef.current = handle;
       isListeningRef.current = true;
       setIsListening(true);
       setInput("🎙️ Listening…");
-    } catch (err: any) {
+
+      const handle = await startVoiceSession({
+        language: userLang,
+        onInterimText: (text) => {
+          if (isListeningRef.current) setInput(text);
+        },
+        onAutoEnd: () => {
+          if (isListeningRef.current) void stopVoice();
+        },
+      });
+      if (!isListeningRef.current) {
+        handle.abort();
+        return;
+      }
+      recordingRef.current = handle;
+    } catch (err: unknown) {
       isListeningRef.current = false;
       setIsListening(false);
       recordingRef.current = null;
+      setInput("");
 
-      const msg = (err?.message ?? "").toLowerCase();
-      if (
-        msg.includes("not-allowed") ||
-        msg.includes("permission") ||
-        msg.includes("denied")
-      ) {
-        toast({
-          title: "Microphone blocked",
-          description:
-            "Please allow microphone access in your browser settings.",
-          variant: "destructive",
-        });
-      } else {
-        toast({
-          title: "Microphone error",
-          description: "Could not start microphone. Please try again.",
-          variant: "destructive",
-        });
-      }
+      const notice = formatVoiceError(err);
+      toast({
+        title: notice.title,
+        description: notice.description,
+        variant: notice.destructive ? "destructive" : "default",
+      });
     }
-  }, [stopVoice, toast, voiceSupported]);
+  }, [stopVoice, toast, userLang, voiceSupported]);
 
   // ── Listen for auto-start voice event (from wake word) ───────────────────
   useEffect(() => {
@@ -1295,7 +1307,7 @@ export default function AIAssistant() {
                 />
                 <span className="text-[10px] text-muted-foreground">
                   {isTranscribing
-                    ? "Transcribing with Groq Whisper…"
+                    ? "Transcribing…"
                     : "Recording… tap mic again to send"}
                 </span>
               </div>

@@ -27,9 +27,10 @@ import { useNavigate } from "react-router-dom";
 import { getCurrencySymbol } from "@/lib/currency";
 import ReactMarkdown from "react-markdown";
 import {
-  startGroqRecording,
-  transcribeWithGroq,
-  type RecordingHandle,
+  startVoiceSession,
+  formatVoiceError,
+  isVoiceSupported,
+  type VoiceSessionHandle,
 } from "@/services/groqVoice";
 import { getSavedLanguage } from "@/services/translate";
 
@@ -564,7 +565,7 @@ export default function TripCreationChat({ onClose, tripType }: Props) {
   const [creating, setCreating] = useState(false);
   const [isListening, setIsListening] = useState(false);
   const [isTranscribing, setIsTranscribing] = useState(false);
-  const recordingRef = useRef<RecordingHandle | null>(null);
+  const recordingRef = useRef<VoiceSessionHandle | null>(null);
   const isListeningRef = useRef(false);
   const handleInputRef = useRef<(text: string) => void>(() => {});
   const [selectedInterests, setSelectedInterests] = useState<string[]>([]);
@@ -1060,9 +1061,7 @@ export default function TripCreationChat({ onClose, tripType }: Props) {
     setInput("🎙️ Transcribing…");
 
     try {
-      const audioBlob = await handle.stop();
-      const userLang = getSavedLanguage();
-      const transcript = await transcribeWithGroq(audioBlob, userLang);
+      const transcript = await handle.stop();
       if (transcript) {
         setInput(transcript);
         handleInputRef.current(transcript);
@@ -1073,40 +1072,21 @@ export default function TripCreationChat({ onClose, tripType }: Props) {
           description: "Please try again.",
         });
       }
-    } catch (err: any) {
+    } catch (err: unknown) {
       setInput("");
-      const msg = err?.message ?? "";
-      if (msg === "EMPTY_AUDIO") {
-        toast({
-          title: "No speech detected",
-          description: "Please try again.",
-        });
-      } else if (msg === "RATE_LIMIT") {
-        toast({
-          title: "Rate limited",
-          description: "Please wait a moment.",
-          variant: "destructive",
-        });
-      } else if (msg === "INVALID_API_KEY") {
-        toast({
-          title: "API key error",
-          description: "Groq API key is invalid.",
-          variant: "destructive",
-        });
-      } else {
-        toast({
-          title: "Transcription failed",
-          description: "Could not understand audio. Please type instead.",
-          variant: "destructive",
-        });
-      }
+      const notice = formatVoiceError(err);
+      toast({
+        title: notice.title,
+        description: notice.description,
+        variant: notice.destructive ? "destructive" : "default",
+      });
     } finally {
       setIsTranscribing(false);
     }
   }, [toast]);
 
   const startVoice = useCallback(async () => {
-    if (!navigator.mediaDevices) {
+    if (!isVoiceSupported()) {
       toast({
         title: "Voice not supported",
         description: "Audio recording isn't available in this browser.",
@@ -1122,34 +1102,35 @@ export default function TripCreationChat({ onClose, tripType }: Props) {
     }
 
     try {
-      const handle = await startGroqRecording();
-      recordingRef.current = handle;
       isListeningRef.current = true;
       setIsListening(true);
       setInput("🎙️ Listening…");
-    } catch (err: any) {
+
+      const handle = await startVoiceSession({
+        language: getSavedLanguage(),
+        onInterimText: (text) => {
+          if (isListeningRef.current) setInput(text);
+        },
+        onAutoEnd: () => {
+          if (isListeningRef.current) void stopVoice();
+        },
+      });
+      if (!isListeningRef.current) {
+        handle.abort();
+        return;
+      }
+      recordingRef.current = handle;
+    } catch (err: unknown) {
       isListeningRef.current = false;
       setIsListening(false);
       recordingRef.current = null;
-      const msg = (err?.message ?? "").toLowerCase();
-      if (
-        msg.includes("not-allowed") ||
-        msg.includes("permission") ||
-        msg.includes("denied")
-      ) {
-        toast({
-          title: "Mic blocked",
-          description:
-            "Please allow microphone access in your browser settings.",
-          variant: "destructive",
-        });
-      } else {
-        toast({
-          title: "Microphone error",
-          description: "Could not start microphone. Please try again.",
-          variant: "destructive",
-        });
-      }
+      setInput("");
+      const notice = formatVoiceError(err);
+      toast({
+        title: notice.title,
+        description: notice.description,
+        variant: notice.destructive ? "destructive" : "default",
+      });
     }
   }, [stopVoice, toast]);
 
@@ -1304,7 +1285,7 @@ export default function TripCreationChat({ onClose, tripType }: Props) {
                 ? "Transcribing…"
                 : isListening
                   ? "Stop recording & send"
-                  : "Start voice input (Groq Whisper)"
+                  : "Start voice input"
             }
             className={`p-2 rounded-lg transition-colors ${
               isTranscribing
@@ -1346,7 +1327,7 @@ export default function TripCreationChat({ onClose, tripType }: Props) {
             }}
             placeholder={
               isTranscribing
-                ? "Transcribing with Groq Whisper…"
+                ? "Transcribing…"
                 : isListening
                   ? "Recording… tap mic to stop"
                   : step === "interests"
