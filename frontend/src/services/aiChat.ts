@@ -859,7 +859,7 @@ async function loadPersonalContext(): Promise<string> {
     if (!session?.user) return "";
 
     const [{ data: profile }, { data: trips }] = await Promise.all([
-      supabase.from("profiles").select("*").eq("id", session.user.id).single(),
+      supabase.from("profiles").select("*").eq("id", session.user.id).maybeSingle(),
       supabase
         .from("trips")
         .select("*")

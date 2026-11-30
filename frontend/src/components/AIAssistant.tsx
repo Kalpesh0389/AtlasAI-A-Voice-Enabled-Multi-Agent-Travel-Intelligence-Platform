@@ -48,6 +48,7 @@ import {
 } from "@/services/climate";
 import { formatCurrency } from "@/lib/currency";
 import { formatUserName } from "@/lib/greeting";
+import { upsertOwnProfile } from "@/lib/profile";
 
 type Msg = { role: "user" | "assistant"; content: string };
 
@@ -447,16 +448,13 @@ export default function AIAssistant() {
             if (insertError) throw insertError;
 
             if (action.travelers || action.food_preference || action.accommodation) {
-              await supabase
-                .from("profiles")
-                .update({
-                  preferences: {
-                    travelers_count: action.travelers || 1,
-                    food_preference: action.food_preference || "any",
-                    accommodation: action.accommodation || "hotel",
-                  },
-                })
-                .eq("id", user.id);
+              await upsertOwnProfile(user, {
+                preferences: {
+                  travelers_count: action.travelers || 1,
+                  food_preference: action.food_preference || "any",
+                  accommodation: action.accommodation || "hotel",
+                },
+              });
             }
 
             queryClient.invalidateQueries({ queryKey: ["trips"] });

@@ -20,7 +20,7 @@ export default defineConfig(({ mode }) => ({
     mode === "development" && componentTagger(),
     VitePWA({
       registerType: "autoUpdate",
-      includeAssets: ["favicon.ico", "apple-touch-icon.png", "icons/*.png"],
+      includeAssets: ["favicon.ico", "favicon.png", "favicon.svg", "icons/*.png"],
       manifest: {
         name: "AtlasAI Navigator",
         short_name: "AtlasAI",
@@ -77,14 +77,6 @@ export default defineConfig(({ mode }) => ({
           },
         ],
         categories: ["travel", "navigation", "lifestyle"],
-        screenshots: [
-          {
-            src: "/screenshots/dashboard.png",
-            sizes: "1280x720",
-            type: "image/png",
-            label: "Dashboard",
-          },
-        ],
         shortcuts: [
           {
             name: "Dashboard",

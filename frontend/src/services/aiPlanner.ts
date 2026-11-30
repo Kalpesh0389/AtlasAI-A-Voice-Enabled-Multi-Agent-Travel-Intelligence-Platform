@@ -284,7 +284,7 @@ async function loadMemoryContext(tripId?: string): Promise<string> {
       .from("profiles")
       .select("preferences, travel_personality, travel_history")
       .eq("id", session.user.id)
-      .single();
+      .maybeSingle();
 
     if (!profile) return "";
 

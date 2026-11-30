@@ -18,6 +18,7 @@ import {
   Zap,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
+import { ensureOwnProfile, upsertOwnProfile } from "@/lib/profile";
 import { nominatimSearch } from "@/services/nominatim";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
@@ -809,26 +810,19 @@ export default function TripCreationChat({ onClose, tripType }: Props) {
           const effectiveFood = tripData.food_preference || foodPref || "both";
           const foodPriority = effectiveFood === "vegetarian" ? "pure_veg" : effectiveFood === "non-vegetarian" ? "non_veg_seafood" : "balanced_dining";
 
-          const { data: existingProfile } = await supabase
-            .from("profiles")
-            .select("preferences")
-            .eq("id", user!.id)
-            .single();
+          const existingProfile = await ensureOwnProfile(user!);
           const existingPrefs = (existingProfile?.preferences as Record<string, any>) || {};
 
-          await supabase
-            .from("profiles")
-            .update({
-              preferences: {
-                ...existingPrefs,
-                dietary_preference: effectiveFood,
-                food_preference: effectiveFood,
-                accommodation: tripData.accommodation || accom,
-                pace: tripData.pace || pace,
-                interests: tripData.interests.length > 0 ? tripData.interests : interests,
-              },
-            })
-            .eq("id", user!.id);
+          await upsertOwnProfile(user!, {
+            preferences: {
+              ...existingPrefs,
+              dietary_preference: effectiveFood,
+              food_preference: effectiveFood,
+              accommodation: tripData.accommodation || accom,
+              pace: tripData.pace || pace,
+              interests: tripData.interests.length > 0 ? tripData.interests : interests,
+            },
+          });
 
           const { data: newTrips } = await supabase
             .from("trips")

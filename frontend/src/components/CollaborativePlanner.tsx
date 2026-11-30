@@ -9,6 +9,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { useQueryClient } from "@tanstack/react-query";
 import { getTripGroupPreferences, type GroupPreferenceSummary } from "@/services/aiPlanner";
+import { ensureOwnProfile, upsertOwnProfile } from "@/lib/profile";
+import type { Json } from "@/integrations/supabase/types";
 
 interface Activity {
   id: string;
@@ -143,22 +145,14 @@ export default function CollaborativePlanner({ tripId, activities, onActivityUpd
     if (!user) return;
     setUpdatingDiet(true);
     try {
-      const { data: profile } = await supabase
-        .from("profiles")
-        .select("preferences")
-        .eq("id", user.id)
-        .single();
-
+      const profile = await ensureOwnProfile(user);
       const existingPrefs = (profile?.preferences as Record<string, unknown>) ?? {};
-      await supabase
-        .from("profiles")
-        .update({
-          preferences: {
-            ...existingPrefs,
-            dietary_preference: dietId,
-          } as any,
-        })
-        .eq("id", user.id);
+      await upsertOwnProfile(user, {
+        preferences: {
+          ...existingPrefs,
+          dietary_preference: dietId,
+        } as Json,
+      });
 
       toast({
         title: "Dietary preference updated! 🍽️",

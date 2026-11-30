@@ -4,6 +4,7 @@
 import { callGemini, extractJSON, handleGeminiError } from "./gemini";
 import { supabase } from "@/integrations/supabase/client";
 import type { Database, Json } from "@/integrations/supabase/types";
+import { ensureOwnProfile, upsertOwnProfile } from "@/lib/profile";
 
 export interface TravelMemory {
   preferences: {
@@ -43,16 +44,16 @@ export async function getMemory(): Promise<TravelMemory & { name: string }> {
 
   if (!session?.user) throw new Error("Authentication required");
 
-  const { data: profile, error } = await supabase
-    .from("profiles")
-    .select("name, preferences, travel_personality, travel_history")
-    .eq("id", session.user.id)
-    .single();
-
-  if (error) throw new Error("Failed to fetch memory: " + error.message);
+  let profile = null;
+  try {
+    profile = await ensureOwnProfile(session.user);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error("Failed to fetch memory: " + msg);
+  }
 
   return {
-    name: (profile?.name as string) ?? "",
+    name: profile?.name ?? "",
     preferences: (profile?.preferences as TravelMemory["preferences"]) ?? {},
     travel_personality:
       (profile?.travel_personality as TravelMemory["travel_personality"]) ?? {},
@@ -117,11 +118,7 @@ export async function learnMemory(): Promise<{
     allActivities = (activities as Record<string, unknown>[]) ?? [];
   }
 
-  const { data: profile } = await supabase
-    .from("profiles")
-    .select("preferences, travel_personality, travel_history, name")
-    .eq("id", userId)
-    .single();
+  const profile = await ensureOwnProfile(session.user);
 
   const tripSummary = trips
     .map(
@@ -203,17 +200,16 @@ Return JSON:
     const raw = await callGemini(systemPrompt, userPrompt, 0.3, 2048, true);
     const memory = extractJSON(raw) as TravelMemory & { insights?: string[] };
 
-    const { error: updateError } = await supabase
-      .from("profiles")
-      .update({
-        preferences: memory.preferences ?? {},
-        travel_personality: memory.travel_personality ?? {},
-        travel_history: memory.travel_history ?? [],
-      })
-      .eq("id", userId);
-
-    if (updateError)
-      throw new Error("Failed to save travel memory: " + updateError.message);
+    try {
+      await upsertOwnProfile(session.user, {
+        preferences: (memory.preferences ?? {}) as Json,
+        travel_personality: (memory.travel_personality ?? {}) as Json,
+        travel_history: (memory.travel_history ?? []) as Json,
+      });
+    } catch (saveErr) {
+      const msg = saveErr instanceof Error ? saveErr.message : String(saveErr);
+      throw new Error("Failed to save travel memory: " + msg);
+    }
 
     return {
       success: true,
@@ -238,16 +234,16 @@ export async function clearMemory(): Promise<{
 
   if (!session?.user) throw new Error("Authentication required");
 
-  const { error } = await supabase
-    .from("profiles")
-    .update({
+  try {
+    await upsertOwnProfile(session.user, {
       preferences: {},
       travel_personality: {},
       travel_history: [],
-    })
-    .eq("id", session.user.id);
-
-  if (error) throw new Error("Failed to clear memory: " + error.message);
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error("Failed to clear memory: " + msg);
+  }
 
   return { success: true, message: "Travel memory cleared." };
 }
@@ -272,11 +268,7 @@ export async function updateMemory(params: {
       "At least one of preferences, travel_personality, or travel_history must be provided",
     );
 
-  const { data: existing } = await supabase
-    .from("profiles")
-    .select("preferences, travel_personality, travel_history")
-    .eq("id", session.user.id)
-    .single();
+  const existing = await ensureOwnProfile(session.user);
 
   const merged: Database["public"]["Tables"]["profiles"]["Update"] = {};
   const updated: string[] = [];
@@ -303,12 +295,12 @@ export async function updateMemory(params: {
     updated.push("travel_history");
   }
 
-  const { error } = await supabase
-    .from("profiles")
-    .update(merged)
-    .eq("id", session.user.id);
-
-  if (error) throw new Error("Failed to update memory: " + error.message);
+  try {
+    await upsertOwnProfile(session.user, merged);
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    throw new Error("Failed to update memory: " + msg);
+  }
 
   return { success: true, updated };
 }

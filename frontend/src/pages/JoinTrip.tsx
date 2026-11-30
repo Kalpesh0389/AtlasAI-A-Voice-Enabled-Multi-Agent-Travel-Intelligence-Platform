@@ -18,6 +18,8 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrency } from "@/lib/currency";
+import { ensureOwnProfile, upsertOwnProfile } from "@/lib/profile";
+import type { Json } from "@/integrations/supabase/types";
 
 import destinationAgra from "@/assets/destination-agra.jpg";
 import destinationGoa from "@/assets/destination-goa.jpg";
@@ -286,11 +288,7 @@ export default function JoinTrip() {
 
         // Load existing user preferences if logged in
         if (user) {
-          const { data: profile } = await supabase
-            .from("profiles")
-            .select("preferences")
-            .eq("id", user.id)
-            .single();
+          const profile = await ensureOwnProfile(user);
 
           if (profile?.preferences && typeof profile.preferences === "object") {
             const prefs = profile.preferences as Record<string, any>;
@@ -355,11 +353,7 @@ export default function JoinTrip() {
     setSubmitting(true);
     try {
       // 1. Update user's profile with their selected dietary and travel preferences
-      const { data: existingProfile } = await supabase
-        .from("profiles")
-        .select("preferences")
-        .eq("id", user.id)
-        .single();
+      const existingProfile = await ensureOwnProfile(user);
 
       const existingPrefs = (existingProfile?.preferences as Record<string, unknown>) ?? {};
       const updatedPrefs = {
@@ -374,10 +368,7 @@ export default function JoinTrip() {
         updated_at: new Date().toISOString(),
       };
 
-      await supabase
-        .from("profiles")
-        .update({ preferences: updatedPrefs as any })
-        .eq("id", user.id);
+      await upsertOwnProfile(user, { preferences: updatedPrefs as Json });
 
       // 2. Check if already a member
       const targetTripId = invite.trip_id || trip?.id;

@@ -16,7 +16,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/hooks/useAuth";
 import { useTrips } from "@/hooks/useTrips";
-import { supabase } from "@/integrations/supabase/client";
+import { ensureOwnProfile, upsertOwnProfile } from "@/lib/profile";
 import { useToast } from "@/hooks/use-toast";
 import { formatCurrency } from "@/lib/currency";
 import { useLanguage } from "@/hooks/useLanguage";
@@ -35,17 +35,18 @@ export default function Profile() {
   useEffect(() => {
     if (!user) return;
     const load = async () => {
-      const { data } = await supabase
-        .from("profiles")
-        .select("*")
-        .eq("id", user.id)
-        .single();
-      if (data) {
-        setProfile(data);
-        setEditName(data.name || "");
-        setEditPhone(data.phone_number || "");
+      try {
+        const data = await ensureOwnProfile(user);
+        if (data) {
+          setProfile(data);
+          setEditName(data.name || "");
+          setEditPhone(data.phone_number || "");
+        }
+      } catch (error: any) {
+        console.error("Error loading profile:", error);
+      } finally {
+        setLoading(false);
       }
-      setLoading(false);
     };
     load();
   }, [user]);
@@ -54,14 +55,10 @@ export default function Profile() {
     if (!user) return;
     setSaving(true);
     try {
-      const { error } = await supabase
-        .from("profiles")
-        .update({
-          name: editName,
-          phone_number: editPhone || null,
-        })
-        .eq("id", user.id);
-      if (error) throw error;
+      await upsertOwnProfile(user, {
+        name: editName,
+        phone_number: editPhone || null,
+      });
       setProfile((prev: any) => ({
         ...prev,
         name: editName,
