@@ -6,7 +6,7 @@
 CREATE TABLE public.trip_invites (
   id uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   trip_id uuid NOT NULL REFERENCES public.trips(id) ON DELETE CASCADE,
-  invite_code text NOT NULL UNIQUE DEFAULT encode(gen_random_bytes(16), 'hex'),
+  invite_code text NOT NULL UNIQUE DEFAULT encode(extensions.gen_random_bytes(16), 'hex'),
   created_by uuid NOT NULL,
   status text NOT NULL DEFAULT 'pending',
   max_uses integer DEFAULT NULL,
